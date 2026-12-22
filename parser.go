@@ -97,6 +97,7 @@ type Parser struct {
 	multilineCollector *MultilineCollector
 
 	parseJson bool
+	rawBody   bool
 
 	limiter *rate.Limiter
 
@@ -117,7 +118,17 @@ type Parser struct {
 // source tracks no offsets, or another stream's split line is still being joined.
 type OnMsgCallbackF func(ts time.Time, level Level, patternHash string, msg string, attributes map[string]string, stream string, offset int64)
 
-func NewParser(ch <-chan LogEntry, decoder Decoder, onMsgCallback OnMsgCallbackF, multilineCollectorTimeout time.Duration, patternsPerLevelLimit int, parseJson bool, limiter *rate.Limiter, sensitiveCfg SensitiveConfig) *Parser {
+// Option changes how a Parser passes messages on.
+type Option func(*Parser)
+
+// WithRawBody passes a JSON log to OnMsgCallbackF as the line it was written as,
+// instead of only its message. Its level, pattern and attributes are still read
+// from its fields, and its pattern's sample is still its message.
+func WithRawBody() Option {
+	return func(p *Parser) { p.rawBody = true }
+}
+
+func NewParser(ch <-chan LogEntry, decoder Decoder, onMsgCallback OnMsgCallbackF, multilineCollectorTimeout time.Duration, patternsPerLevelLimit int, parseJson bool, limiter *rate.Limiter, sensitiveCfg SensitiveConfig, opts ...Option) *Parser {
 	p := &Parser{
 		decoder:               decoder,
 		patterns:              map[patternKey]*patternStat{},
@@ -128,6 +139,9 @@ func NewParser(ch <-chan LogEntry, decoder Decoder, onMsgCallback OnMsgCallbackF
 		onMsgCb:               onMsgCallback,
 		sensitivePatterns:     map[sensitivePatternKey]*sensitivePatternStat{},
 		sensitiveConfig:       sensitiveCfg,
+	}
+	for _, opt := range opts {
+		opt(p)
 	}
 	if sensitiveCfg.Enabled {
 		patterns, err := getOrLoadPatterns(sensitiveCfg.MinConfidence)
@@ -245,8 +259,9 @@ func (p *Parser) inc(msg Message) {
 		msg.Level = structuredLevel
 	}
 
-	// A JSON log is emitted as its message, with the other fields as
-	// attributes. Patterns still come from normalizedContent.
+	// A JSON log is emitted as its message, or with rawBody as the whole line,
+	// with the other fields as attributes. Patterns still come from
+	// normalizedContent.
 	content := msg.Content
 	var attributes map[string]string
 	if jl != nil {
@@ -254,6 +269,10 @@ func (p *Parser) inc(msg Message) {
 			content = jl.Message
 		}
 		attributes = jl.Attributes
+	}
+	body := content
+	if p.rawBody {
+		body = msg.Content
 	}
 	level := msg.Level
 
@@ -264,7 +283,7 @@ func (p *Parser) inc(msg Message) {
 		}
 		p.patterns[key].messages++
 		if p.onMsgCb != nil {
-			p.onMsgCb(msg.Timestamp, level, "", content, attributes, msg.Stream, msg.Offset)
+			p.onMsgCb(msg.Timestamp, level, "", body, attributes, msg.Stream, msg.Offset)
 		}
 		pattern := NewPatternFromNormalized(normalizedContent)
 		p.processSensitivePattern(msg, pattern)
@@ -284,7 +303,7 @@ func (p *Parser) inc(msg Message) {
 		}
 		stat.messages++
 		if p.onMsgCb != nil {
-			p.onMsgCb(msg.Timestamp, level, sampledPatternHash, content, attributes, msg.Stream, msg.Offset)
+			p.onMsgCb(msg.Timestamp, level, sampledPatternHash, body, attributes, msg.Stream, msg.Offset)
 		}
 		return
 	}
@@ -292,7 +311,7 @@ func (p *Parser) inc(msg Message) {
 	pattern := NewPatternFromNormalized(normalizedContent)
 	stat, key := p.getPatternStat(level, pattern, content)
 	if p.onMsgCb != nil {
-		p.onMsgCb(msg.Timestamp, level, key.hash, content, attributes, msg.Stream, msg.Offset)
+		p.onMsgCb(msg.Timestamp, level, key.hash, body, attributes, msg.Stream, msg.Offset)
 	}
 	stat.messages++
 	p.processSensitivePattern(msg, pattern)
