@@ -252,7 +252,14 @@ func (p *Parser) inc(msg Message) {
 		}
 	}
 	if jl == nil {
-		normalizedContent, structuredLevel = ParseStructuredLog(msg.Content)
+		// An unstructured line's level is only guessed if its source reported
+		// none: "INFO: task foo:42 blocked for more than 120 seconds." is an
+		// error to the kernel.
+		var structured bool
+		normalizedContent, structuredLevel, structured = parseStructuredLog(msg.Content)
+		if !structured && msg.Level == LevelUnknown {
+			structuredLevel = GuessLevel(msg.Content)
+		}
 	}
 	// structuredLevel already holds the level jsonLogFromFields reads.
 	if structuredLevel != LevelUnknown {

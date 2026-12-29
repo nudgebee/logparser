@@ -347,20 +347,27 @@ func float64Numbers(v interface{}) interface{} {
 // (JSON or logfmt), extracting the normalized message content and level.
 // For unstructured logs, returns the original content and GuessLevel result.
 func ParseStructuredLog(line string) (message string, level Level) {
+	if message, level, ok := parseStructuredLog(line); ok {
+		return message, level
+	}
+	return line, GuessLevel(line)
+}
+
+// parseStructuredLog is ParseStructuredLog without the guess: ok is false for a
+// line whose level is not in a field.
+func parseStructuredLog(line string) (message string, level Level, ok bool) {
 	trimmed := strings.TrimSpace(line)
 
 	// JSON logs
 	if strings.HasPrefix(trimmed, "{") {
 		if msg, lvl, ok := parseJSONLog(line); ok {
-			return msg, lvl
+			return msg, lvl, true
 		}
 	}
 
 	// logfmt logs
 	if lvl, ok := parseLogfmtLevel(line); ok {
-		return line, lvl
+		return line, lvl, true
 	}
-
-	// Unstructured: fall back to text heuristic
-	return line, GuessLevel(line)
+	return line, LevelUnknown, false
 }
