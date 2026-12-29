@@ -347,7 +347,12 @@ func TestParserSourceLevel(t *testing.T) {
 			got <- level
 		}, 10*time.Millisecond, 256, true, nil, SensitiveConfig{})
 		ch <- LogEntry{Timestamp: time.Now(), Content: c.content, Level: c.source}
-		assert.Equal(t, c.want, <-got, "%s: %s", c.source, c.content)
+		select {
+		case level := <-got:
+			assert.Equal(t, c.want, level, "%s: %s", c.source, c.content)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no message: %s: %s", c.source, c.content)
+		}
 		p.Stop()
 	}
 }
