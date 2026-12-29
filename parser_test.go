@@ -322,3 +322,32 @@ func TestParserLevelNotFromKeyNames(t *testing.T) {
 		}
 	}
 }
+
+// A level the source reports with an entry (journald's priority) is kept, unless the
+// line has a level field. Without one it is guessed from the text.
+func TestParserSourceLevel(t *testing.T) {
+	for _, c := range []struct {
+		source  Level
+		content string
+		want    Level
+	}{
+		{LevelError, "INFO: task kworker/1:2:4242 blocked for more than 120 seconds.", LevelError},
+		{LevelCritical, "watchdog: BUG: soft lockup - CPU#1 stuck for 22s! [foo:123]", LevelCritical},
+		{LevelError, "Out of memory: Killed process 42 (systemd-journal) total-vm:1024kB", LevelError},
+		{LevelInfo, "EXT4-fs (sda1): error count since last fsck: 0", LevelInfo},
+		{LevelInfo, `time="2026-12-28T10:00:00Z" level=error msg="failed to pull image"`, LevelError},
+		{LevelInfo, `{"level":"error","msg":"failed to pull image"}`, LevelError},
+		{LevelUnknown, "INFO: task kworker/1:2:4242 blocked for more than 120 seconds.", LevelInfo},
+		{LevelUnknown, `E1228 10:00:00.000000    1234 kubelet.go:2345] "Error syncing pod"`, LevelError},
+		{LevelUnknown, "plain line", LevelUnknown},
+	} {
+		ch := make(chan LogEntry)
+		got := make(chan Level, 1)
+		p := NewParser(ch, nil, func(_ time.Time, level Level, _, _ string, _ map[string]string, _ string, _ int64) {
+			got <- level
+		}, 10*time.Millisecond, 256, true, nil, SensitiveConfig{})
+		ch <- LogEntry{Timestamp: time.Now(), Content: c.content, Level: c.source}
+		assert.Equal(t, c.want, <-got, "%s: %s", c.source, c.content)
+		p.Stop()
+	}
+}
