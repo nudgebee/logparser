@@ -96,8 +96,9 @@ type Parser struct {
 
 	multilineCollector *MultilineCollector
 
-	parseJson bool
-	rawBody   bool
+	parseJson     bool
+	rawBody       bool
+	wholeMessages bool
 
 	limiter *rate.Limiter
 
@@ -128,6 +129,13 @@ func WithRawBody() Option {
 	return func(p *Parser) { p.rawBody = true }
 }
 
+// WithWholeMessages passes every entry on as a message of its own, for a source whose
+// entries are messages and not the lines of one, such as the kernel log. By default,
+// a line can be joined to the one before it, which then hides its level.
+func WithWholeMessages() Option {
+	return func(p *Parser) { p.wholeMessages = true }
+}
+
 func NewParser(ch <-chan LogEntry, decoder Decoder, onMsgCallback OnMsgCallbackF, multilineCollectorTimeout time.Duration, patternsPerLevelLimit int, parseJson bool, limiter *rate.Limiter, sensitiveCfg SensitiveConfig, opts ...Option) *Parser {
 	p := &Parser{
 		decoder:               decoder,
@@ -153,6 +161,7 @@ func NewParser(ch <-chan LogEntry, decoder Decoder, onMsgCallback OnMsgCallbackF
 	ctx, stop := context.WithCancel(context.Background())
 	p.stop = stop
 	p.multilineCollector = NewMultilineCollector(ctx, multilineCollectorTimeout, multilineCollectorLimit)
+	p.multilineCollector.wholeMessages = p.wholeMessages
 	go func() {
 		var err error
 		partials := partialLines{}

@@ -27,6 +27,8 @@ type MultilineCollector struct {
 
 	timeout time.Duration
 	limit   int
+	// wholeMessages makes every entry a message of its own.
+	wholeMessages bool
 
 	ts     time.Time
 	level  Level
@@ -91,6 +93,11 @@ func (m *MultilineCollector) Add(entry LogEntry) {
 		if len(m.lines) > 0 {
 			m.add(entry)
 		}
+		return
+	}
+	if m.wholeMessages {
+		m.add(entry)
+		m.flushMessage()
 		return
 	}
 	if m.isNextMessage(entry.Content) {
